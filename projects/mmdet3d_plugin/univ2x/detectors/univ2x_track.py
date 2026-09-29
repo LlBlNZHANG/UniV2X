@@ -21,7 +21,7 @@ from mmdet.models import build_loss
 from einops import rearrange
 from mmdet.models.utils.transformer import inverse_sigmoid
 from ..dense_heads.track_head_plugin import MemoryBank, QueryInteractionModule, Instances, RuntimeTrackerBase
-from ..fusion_modules import AgentQueryFusion, LearnableAgentQueryFusion
+from ..fusion_modules import AgentQueryFusion, LearnableAgentQueryFusion, PoseNoiseInjector
 import mmcv,os
 import torch.nn.functional as F
 
@@ -186,6 +186,18 @@ class UniV2XTrack(MVXTwoStageDetector):
             self.cross_agent_query_interaction = fusion_cls(**fusion_kwargs)
         self.fusion_gamma = float(os.environ.get('FUSION_GAMMA', 1.0))
         self.fusion_complement_thr = float(os.environ.get('FUSION_COMPLEMENT_THR', 0.3))
+
+        # inference-time pose/localization error injection (robustness eval)
+        self.pose_noise = PoseNoiseInjector.from_env()
+        if self.pose_noise.enabled:
+            print(f'[UniV2XTrack] {self.pose_noise.describe()}')
+
+        # inference-time no-fusion ablation: skip cross-agent query fusion entirely
+        # while keeping the fusion module constructed (checkpoint keys stay intact).
+        # Used as a "no-cooperation floor" reference line for the robustness eval.
+        self.disable_fusion = os.environ.get('COOP_DISABLE', '0') == '1'
+        if self.disable_fusion:
+            print('[UniV2XTrack] COOP_DISABLE=1: cross-agent query fusion is skipped at inference')
 
         self.save_track_query = save_track_query
         self.save_track_query_file_root = save_track_query_file_root
@@ -457,6 +469,16 @@ class UniV2XTrack(MVXTwoStageDetector):
         return bev_embed, bev_pos
           
     @auto_fp16(apply_to=("img", "prev_bev"))
+    def _pose_noise_key(self, img_metas):
+        """Stable per-frame (or per-scene) key so both method arms draw the same noise."""
+        meta = img_metas[0]
+        if self.pose_noise.scope == 'sequence':
+            return str(meta.get('scene_token', 'none'))
+        key = meta.get('sample_idx_inf', -1)
+        if key == -1 or key is None:
+            key = meta.get('sample_idx', 'none')
+        return str(key)
+
     def _forward_single_frame_train(
         self,
         img,
@@ -492,7 +514,7 @@ class UniV2XTrack(MVXTwoStageDetector):
         )
 
         # agent fusion with query interaction
-        if self.is_ego_agent and self.is_cooperation and other_agent_results and not self.use_detection_preserved_coop:
+        if self.is_ego_agent and self.is_cooperation and other_agent_results and not self.use_detection_preserved_coop and not self.disable_fusion:
             # # load other-agent query offline
             # load_from_file = True
             # if load_from_file:
@@ -504,6 +526,7 @@ class UniV2XTrack(MVXTwoStageDetector):
             for other_agent_name, other_agent_result in other_agent_results.items():
                 other_agent_track_instances = other_agent_result['univ2x_track_instances_list'][univ2x_frame_id]
                 ego2other_rt = other_agent_result['ego2other_rt']
+                ego2other_rt = self.pose_noise.perturb(ego2other_rt, self._pose_noise_key(img_metas))
                 other_agent_pc_range = other_agent_result['pc_range']
                 track_nums_src = len(track_instances)
                 track_instances = self.cross_agent_query_interaction(other_agent_track_instances, track_instances, ego2other_rt, other_agent_pc_range, gamma=self.fusion_gamma, complement_thr=self.fusion_complement_thr)
@@ -802,7 +825,7 @@ class UniV2XTrack(MVXTwoStageDetector):
         bev_embed, bev_pos = self.get_bevs(img, img_metas, prev_bev=prev_bev)
 
         # agent fusion with query interaction
-        if self.is_ego_agent and self.is_cooperation and other_agent_results and not self.use_detection_preserved_coop:
+        if self.is_ego_agent and self.is_cooperation and other_agent_results and not self.use_detection_preserved_coop and not self.disable_fusion:
             for other_agent_name in other_agent_results.keys():
                 sample_idx_inf = img_metas[0]['sample_idx_inf']
                 if self.read_track_query_file_root and sample_idx_inf != -1:
@@ -813,6 +836,7 @@ class UniV2XTrack(MVXTwoStageDetector):
                 else:
                     other_agent_track_instances = other_agent_results[other_agent_name][0]['track_instances']
                 ego2other_rt = other_agent_results[other_agent_name][0]['ego2other_rt']
+                ego2other_rt = self.pose_noise.perturb(ego2other_rt, self._pose_noise_key(img_metas))
                 other_agent_pc_range = other_agent_results[other_agent_name][0]['pc_range']
                 track_nums_src = len(track_instances)
                 track_instances = self.cross_agent_query_interaction(other_agent_track_instances, track_instances, ego2other_rt, other_agent_pc_range, gamma=self.fusion_gamma, complement_thr=self.fusion_complement_thr)
