@@ -84,6 +84,7 @@ class UniV2XTrack(MVXTwoStageDetector):
         ablation_use_sinkhorn=True,
         ablation_use_gate=True,
         ablation_use_complement=True,
+        fusion_assoc_type=None,
         use_detection_preserved_coop=False,
         is_ego_agent=False,
         return_track_query=True,
@@ -176,16 +177,22 @@ class UniV2XTrack(MVXTwoStageDetector):
         # cross-agent query interaction
         self.is_cooperation = is_cooperation
         self.use_detection_preserved_coop = use_detection_preserved_coop
+        self.use_learnable_fusion = use_learnable_fusion
         if self.is_cooperation:
             fusion_cls = LearnableAgentQueryFusion if use_learnable_fusion else AgentQueryFusion
-            fusion_kwargs = dict(pc_range=self.pc_range, embed_dims=self.embed_dims, match_loss_weight=match_loss_weight)
+            fusion_kwargs = dict(pc_range=self.pc_range, embed_dims=self.embed_dims)
             if use_learnable_fusion:
+                fusion_kwargs['match_loss_weight'] = match_loss_weight
                 fusion_kwargs.update(use_sinkhorn=ablation_use_sinkhorn,
                                      use_gate=ablation_use_gate,
                                      use_complement=ablation_use_complement)
+                if fusion_assoc_type is not None:
+                    fusion_kwargs['fusion_assoc_type'] = fusion_assoc_type
             self.cross_agent_query_interaction = fusion_cls(**fusion_kwargs)
         self.fusion_gamma = float(os.environ.get('FUSION_GAMMA', 1.0))
         self.fusion_complement_thr = float(os.environ.get('FUSION_COMPLEMENT_THR', 0.3))
+        _assoc_display = fusion_assoc_type if fusion_assoc_type is not None else 'legacy(use_sinkhorn={})'.format(ablation_use_sinkhorn)
+        print(f'[UniV2XTrack] fusion_complement_thr={self.fusion_complement_thr}, fusion_gamma={self.fusion_gamma}, fusion_assoc_type={_assoc_display}')
 
         # inference-time pose/localization error injection (robustness eval)
         self.pose_noise = PoseNoiseInjector.from_env()
@@ -529,7 +536,10 @@ class UniV2XTrack(MVXTwoStageDetector):
                 ego2other_rt = self.pose_noise.perturb(ego2other_rt, self._pose_noise_key(img_metas))
                 other_agent_pc_range = other_agent_result['pc_range']
                 track_nums_src = len(track_instances)
-                track_instances = self.cross_agent_query_interaction(other_agent_track_instances, track_instances, ego2other_rt, other_agent_pc_range, gamma=self.fusion_gamma, complement_thr=self.fusion_complement_thr)
+                if self.use_learnable_fusion:
+                    track_instances = self.cross_agent_query_interaction(other_agent_track_instances, track_instances, ego2other_rt, other_agent_pc_range, gamma=self.fusion_gamma, complement_thr=self.fusion_complement_thr)
+                else:
+                    track_instances = self.cross_agent_query_interaction(other_agent_track_instances, track_instances, ego2other_rt, other_agent_pc_range)
                 track_nums_new = len(track_instances)
                 add_nums = track_nums_new - track_nums_src
 
@@ -839,7 +849,10 @@ class UniV2XTrack(MVXTwoStageDetector):
                 ego2other_rt = self.pose_noise.perturb(ego2other_rt, self._pose_noise_key(img_metas))
                 other_agent_pc_range = other_agent_results[other_agent_name][0]['pc_range']
                 track_nums_src = len(track_instances)
-                track_instances = self.cross_agent_query_interaction(other_agent_track_instances, track_instances, ego2other_rt, other_agent_pc_range, gamma=self.fusion_gamma, complement_thr=self.fusion_complement_thr)
+                if self.use_learnable_fusion:
+                    track_instances = self.cross_agent_query_interaction(other_agent_track_instances, track_instances, ego2other_rt, other_agent_pc_range, gamma=self.fusion_gamma, complement_thr=self.fusion_complement_thr)
+                else:
+                    track_instances = self.cross_agent_query_interaction(other_agent_track_instances, track_instances, ego2other_rt, other_agent_pc_range)
                 track_nums_new = len(track_instances)
                 add_nums = track_nums_new - track_nums_src
 

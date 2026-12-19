@@ -1,0 +1,48 @@
+{
+  "status": "completed",
+  "mode": "total",
+  "scope": "complete MultiAgent forward",
+  "config": "/root/autodl-tmp/UniV2X-zq/UniV2X/projects/configs_e2e_univ2x/univ2x_baseline_Stage_3-3.py",
+  "checkpoint": "/root/autodl-tmp/UniV2X-zq/UniV2X/projects/work_dirs_e2e_univ2x/univ2x_baseline_stage3_3/baseline_univ2x_1.pth",
+  "warmup_frames": 20,
+  "n_measured": 655,
+  "timing_ms": {
+    "mean": 1213.1165506950942,
+    "median": 1156.4712841063738,
+    "p95": 1536.8845760822292,
+    "std": 314.76403362924594,
+    "n": 655,
+    "min": 924.3266945704818,
+    "max": 7634.928740095347
+  },
+  "params": {
+    "ego_agent": 132481549,
+    "model_other_agent_inf": 128845945,
+    "total": 261327494,
+    "cross_agent_query_interaction": 203008
+  },
+  "peak_memory": {
+    "allocated_mb": 2925,
+    "reserved_mb": 3386,
+    "note": "PyTorch CUDA allocator peak after warmup, whole-process scope"
+  },
+  "hardware": {
+    "gpu": "NVIDIA A100-PCIE-40GB",
+    "gpu_total_mb": 40441,
+    "torch_version": "1.9.1+cu111",
+    "cuda_version": "11.1",
+    "cudnn": {
+      "benchmark": false,
+      "deterministic": false,
+      "enabled": true
+    },
+    "tf32": true,
+    "workers": 0,
+    "cuda_launch_blocking": "0"
+  },
+  "baseline_compat_changes": [
+    "__init__: ignore match_loss_weight",
+    "forward: ignore gamma, complement_thr"
+  ],
+  "smoke": false
+}
